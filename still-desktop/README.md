@@ -63,10 +63,14 @@ Design and acceptance steps: docs/plans/2026-10-05-open-app-picker.md and docs/p
 
 Development: Tauri 2 + React + TypeScript. Run frontend tests serially (`pnpm test`) because visual-rendering tests share a Vite port. Run the Windows native fixture suite serially (`cargo test --offline -- --test-threads=1`) because it creates and manipulates desktop windows. Type-check and build with `pnpm check` and `pnpm build`. See [the current architecture note](docs/architecture/current.md) for module ownership, plugin limits, persistence, and DPI verification scope.
 
-## Freefall connection check (experimental)
+## Freefall local test session (experimental)
 
-In the desktop AI settings, choose **Check Freefall connection**. The current developer build requires a trusted local Freefall 0.3.0 CLI. Set the environment variable `FORMA_FREEFALL_CLI` to its absolute executable path before starting formā. On Windows use the CLI .exe, not an MSI or a GUI launcher. The child runs as your user and inherits the process environment. Only configure software you trust.
+In desktop AI settings choose **Check Freefall connection**, then **Start test session**. The first button checks MCP 2025-06-18 and four tool names over stdio. The second starts a local Freefall brain with its test provider and local decision model. A connected status requires mutual authentication over the loopback WebSocket. This diagnostic uses dry-run mode without screen capture, audio, model requests or desktop actions. Startup times out after ten seconds. Choose **Stop session** to end the test. Leaving the settings panel or switching workspaces also requests shutdown.
 
-The check starts the CLI with the single argument `mcp`, negotiates MCP 2025-06-18 over stdio and lists tools. It checks for observation, task start, status and stop, then terminates the child. A ten-second timeout bounds discovery. No provider request, microphone recording, screenshot or desktop action is requested. A successful check confirms tool discovery only. The Live session, brain connection, desktop permissions and bundled runtime remain future work.
+### Developer setup
 
-To repeat the optional integration test with the same environment variable set, run `cargo test real_freefall_cli -- --ignored` in `src-tauri`.
+For a Windows x64 debug build, install Git and 64-bit Python 3.13. From `still-desktop` run `py -3.13 -I scripts/stage-freefall.py`. This downloads the pinned v0.3.0 source and hash-locked dependencies into a local virtual environment. The debug app detects `src-tauri/freefall-runtime/Scripts/freefall.exe`. The environment depends on the original Python install and paths. Keep it out of release packages.
+
+Alternatively, set `FORMA_FREEFALL_CLI` to the absolute path of a trusted Freefall 0.3.0 CLI executable before opening formā. This setting takes precedence. The child runs with your permissions and inherits process environment variables. No CLI is bundled into the installer yet.
+
+For source verification alone run `python scripts/stage-freefall.py --check-source`. From `src-tauri`, run `cargo test real_freefall -- --ignored --test-threads=1` with the CLI configured for real discovery and lifecycle tests.

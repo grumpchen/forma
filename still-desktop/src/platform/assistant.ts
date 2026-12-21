@@ -52,6 +52,7 @@ export const chatgptPlan = {
 };
 export const geminiAssistant = {
   available:isTauri(),
+  freefallEngine:(action:'start'|'stop'|'status')=>invoke<'starting'|'connected'|'stopped'|'timeout'|'failed'|'missing'>('freefall_engine',{action}),
   checkFreefall:()=>invoke<'missing'|'compatible'|'timeout'|'failed'>('freefall_check'),
   diagnosticLog:(enabled:boolean,event?:unknown)=>invoke<void>('assistant_diagnostic_log',{enabled,event:event??null}),
   configured:(provider:AssistantProvider)=>invoke<boolean>('assistant_configured',{provider}),

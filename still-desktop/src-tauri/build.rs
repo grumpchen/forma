@@ -2,7 +2,7 @@ fn main() {
     tauri_build::try_build(
         tauri_build::Attributes::new().app_manifest(
             tauri_build::AppManifest::new().commands(&[
-                "freefall_check", "assistant_configured", "assistant_models", "assistant_set_key", "assistant_chat", "assistant_agent_turn", "assistant_key_setup", "assistant_diagnostic_log", "assistant_begin_request", "assistant_cancel_request",
+                "freefall_check", "freefall_engine", "assistant_configured", "assistant_models", "assistant_set_key", "assistant_chat", "assistant_agent_turn", "assistant_key_setup", "assistant_diagnostic_log", "assistant_begin_request", "assistant_cancel_request",
                 "system_volume", "media_current", "media_next", "media_previous", "media_toggle", "automation_ticks_since", "automation_runtime_status", "window_minimize_to_tray",
                 "chatgpt_plan_status", "chatgpt_plan_connect", "chatgpt_plan_disconnect", "chatgpt_plan_models", "chatgpt_plan_agent_turn",
                 "chrome_open", "widget_capture", "widget_export",

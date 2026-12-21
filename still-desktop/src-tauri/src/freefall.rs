@@ -85,31 +85,46 @@ pub async fn freefall_check(webview: tauri::Webview) -> Result<&'static str, Str
     probe().await
 }
 
-async fn probe() -> Result<&'static str, String> {
-    let Some(path) = std::env::var_os("FORMA_FREEFALL_CLI")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute() && p.is_file())
-    else {
-        return Ok("missing");
+fn command() -> Option<tokio::process::Command> {
+    let path = std::env::var_os("FORMA_FREEFALL_CLI").map(PathBuf::from);
+    #[cfg(all(windows, debug_assertions))]
+    let path = path.or_else(|| {
+        Some(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("freefall-runtime/Scripts/freefall.exe"),
+        )
+    });
+    let Some(path) = path.filter(|p| p.is_absolute() && p.is_file()) else {
+        return None;
     };
     #[cfg(windows)]
     if !path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
     {
-        return Ok("missing");
+        return None;
     }
     let mut cmd = tokio::process::Command::new(path);
     #[cfg(windows)]
     cmd.creation_flags(0x08000000);
+    cmd.kill_on_drop(true);
+    Some(cmd)
+}
+
+async fn probe() -> Result<&'static str, String> {
+    let Some(mut cmd) = command() else {
+        return Ok("missing");
+    };
     let Ok(mut child) = cmd
         .arg("mcp")
-        .kill_on_drop(true)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
     else {
+        return Ok("failed");
+    };
+    #[cfg(windows)]
+    let Ok(_job) = contain(&child) else {
         return Ok("failed");
     };
     let result = tokio::time::timeout(
@@ -165,5 +180,291 @@ mod tests {
         ] {
             assert!(discover(bad.as_bytes(), tokio::io::sink()).await.is_err());
         }
+    }
+}
+
+use futures_util::{SinkExt, StreamExt};
+use ring::hmac;
+use std::sync::Mutex;
+use tokio::{
+    net::TcpStream,
+    sync::{oneshot, watch},
+    task::JoinHandle,
+};
+use tokio_tungstenite::{tungstenite::Message, WebSocketStream};
+
+// The Windows Python launcher can start a separate interpreter. Keep both
+// processes in a private job so closing the last handle terminates the tree.
+#[cfg(windows)]
+fn contain(
+    child: &tokio::process::Child,
+) -> windows::core::Result<std::os::windows::io::OwnedHandle> {
+    use std::os::windows::io::FromRawHandle;
+    use windows::Win32::{Foundation::HANDLE, System::JobObjects::*};
+    unsafe {
+        let job = CreateJobObjectW(None, None)?;
+        let owner = std::os::windows::io::OwnedHandle::from_raw_handle(job.0);
+        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+            std::mem::size_of_val(&limits) as u32,
+        )?;
+        AssignProcessToJobObject(
+            job,
+            HANDLE(
+                child
+                    .raw_handle()
+                    .ok_or_else(windows::core::Error::from_thread)?,
+            ),
+        )?;
+        Ok(owner)
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Action {
+    Start,
+    Status,
+    Stop,
+}
+
+struct Worker {
+    stop: oneshot::Sender<()>,
+    status: watch::Receiver<&'static str>,
+    task: JoinHandle<&'static str>,
+}
+#[derive(Default)]
+pub struct Engine(Mutex<Option<Worker>>);
+
+impl Engine {
+    pub fn shutdown(&self) {
+        if let Some(worker) = self.0.lock().unwrap().take() {
+            let _ = worker.stop.send(());
+        }
+    }
+    async fn control(&self, action: Action) -> &'static str {
+        let worker = {
+            let mut slot = self.0.lock().unwrap();
+            if matches!(action, Action::Stop) {
+                slot.take()
+            } else {
+                if matches!(action, Action::Start)
+                    && slot.as_ref().is_none_or(|w| w.task.is_finished())
+                {
+                    let Some(cmd) = command() else {
+                        return "missing";
+                    };
+                    let (stop, cancel) = oneshot::channel();
+                    let (tx, status) = watch::channel("starting");
+                    let task = tokio::spawn(async move {
+                        let result = run(cmd, cancel, &tx).await;
+                        tx.send_replace(result);
+                        result
+                    });
+                    *slot = Some(Worker { stop, status, task });
+                }
+                return slot.as_ref().map_or("stopped", |w| *w.status.borrow());
+            }
+        };
+        if let Some(worker) = worker {
+            let requested = worker.stop.send(()).is_ok();
+            match worker.task.await {
+                Ok("stopped") => (),
+                Ok(_) if !requested => (),
+                _ => return "failed",
+            }
+        }
+        "stopped"
+    }
+}
+
+#[tauri::command]
+pub async fn freefall_engine(
+    webview: tauri::Webview,
+    engine: tauri::State<'_, Engine>,
+    action: Action,
+) -> Result<&'static str, String> {
+    crate::security::authorize(&webview)?;
+    Ok(engine.control(action).await)
+}
+
+fn random_token() -> String {
+    format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    )
+}
+
+async fn connect(port: u16, token: &str) -> Option<WebSocketStream<TcpStream>> {
+    let tcp = loop {
+        if let Ok(stream) = TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).await {
+            break stream;
+        }
+        tokio::time::sleep(Duration::from_millis(75)).await;
+    };
+    let (mut ws, _) =
+        tokio_tungstenite::client_async(format!("ws://127.0.0.1:{port}/v1/session"), tcp)
+            .await
+            .ok()?;
+    let key = hmac::Key::new(hmac::HMAC_SHA256, token.as_bytes());
+    let nonce = random_token();
+    let proof = hmac::sign(&key, format!("freefall owner app\n{nonce}").as_bytes());
+    let proof: String = proof.as_ref().iter().map(|b| format!("{b:02x}")).collect();
+    let init = json!({"type":"session.create","data":{"mode":"dry-run","modes":["dry-run"],"confirmations":true,"owner_nonce":nonce,"owner_proof":proof}});
+    ws.send(Message::text(init.to_string())).await.ok()?;
+    let reply: Value = serde_json::from_str(ws.next().await?.ok()?.to_text().ok()?).ok()?;
+    if reply["type"] != "session.created" {
+        return None;
+    }
+    let hex = reply["data"]["owner_proof"].as_str()?;
+    if hex.len() != 64 || !hex.is_ascii() {
+        return None;
+    }
+    let mut tag = [0u8; 32];
+    for (i, byte) in tag.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()?;
+    }
+    hmac::verify(
+        &key,
+        format!("freefall owner brain\n{nonce}").as_bytes(),
+        &tag,
+    )
+    .ok()?;
+    Some(ws)
+}
+
+async fn run(
+    mut cmd: tokio::process::Command,
+    mut cancel: oneshot::Receiver<()>,
+    status: &watch::Sender<&'static str>,
+) -> &'static str {
+    let Ok(listener) = std::net::TcpListener::bind(("127.0.0.1", 0)) else {
+        return "failed";
+    };
+    let Ok(addr) = listener.local_addr() else {
+        return "failed";
+    };
+    // Freefall writes its control socket or endpoint file under the profile.
+    // Isolate the diagnostic session from user configuration and other engines.
+    let Ok(profile) = tempfile::tempdir() else {
+        return "failed";
+    };
+    cmd.env("HOME", profile.path())
+        .env("USERPROFILE", profile.path());
+    let token = random_token();
+    drop(listener);
+    let Ok(mut child) = cmd
+        .args([
+            "serve",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            &addr.port().to_string(),
+            "--provider",
+            "fake",
+            "--decider",
+            "local",
+            "--only-named-hosted",
+        ])
+        .env("FREEFALL_OWNER_TOKEN", &token)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return "failed";
+    };
+    #[cfg(windows)]
+    let Ok(_job) = contain(&child) else {
+        return "failed";
+    };
+    let session = async {
+        let mut ws =
+            match tokio::time::timeout(Duration::from_secs(10), connect(addr.port(), &token)).await
+            {
+                Ok(Some(ws)) => ws,
+                Ok(None) => return "failed",
+                Err(_) => return "timeout",
+            };
+        status.send_replace("connected");
+        while let Some(Ok(msg)) = ws.next().await {
+            if msg.is_close() {
+                break;
+            }
+            if msg.is_ping() && ws.flush().await.is_err() {
+                break;
+            }
+        }
+        "failed"
+    };
+    let state = tokio::select! {
+        _=&mut cancel=>"stopped",
+        _=child.wait()=>return "failed",
+        state=session=>state
+    };
+    if child.kill().await.is_err() && !matches!(child.try_wait(), Ok(Some(_))) {
+        return "failed";
+    }
+    state
+}
+
+#[cfg(test)]
+mod engine_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn status_and_stop_do_not_spawn() {
+        let engine = Engine::default();
+        assert_eq!(engine.control(Action::Status).await, "stopped");
+        assert_eq!(engine.control(Action::Stop).await, "stopped");
+        assert!(engine.0.lock().unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn rejects_unverified_session() {
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = server.local_addr().unwrap().port();
+        let task = tokio::spawn(async move {
+            let mut ws = tokio_tungstenite::accept_async(server.accept().await.unwrap().0)
+                .await
+                .unwrap();
+            let msg = ws.next().await.unwrap().unwrap();
+            let init: Value = serde_json::from_str(msg.to_text().unwrap()).unwrap();
+            assert_eq!(init["data"]["modes"], json!(["dry-run"]));
+            assert!(init["data"].get("owner_token").is_none());
+            ws.send(Message::text(
+                json!({"type":"session.created","data":{"owner_proof":"0".repeat(64)}}).to_string(),
+            ))
+            .await
+            .unwrap();
+        });
+        assert!(connect(port, &random_token()).await.is_none());
+        task.await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires trusted Freefall CLI"]
+    async fn real_freefall_engine() {
+        let engine = Engine::default();
+        for _ in 0..2 {
+            assert_eq!(engine.control(Action::Start).await, "starting");
+            tokio::time::timeout(Duration::from_secs(12), async {
+                while engine.control(Action::Status).await == "starting" {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(engine.control(Action::Status).await, "connected");
+            assert_eq!(engine.control(Action::Start).await, "connected");
+            assert_eq!(engine.control(Action::Stop).await, "stopped");
+        }
+        engine.control(Action::Start).await;
+        assert_eq!(engine.control(Action::Stop).await, "stopped");
     }
 }

@@ -4,7 +4,7 @@
   "webviews":["main"],
   "permissions":[
     "allow-files-pin-resource",
-    "allow-freefall-check", "allow-assistant-configured", "allow-assistant-models", "allow-assistant-set-key", "allow-assistant-chat", "allow-assistant-agent-turn", "allow-assistant-key-setup", "allow-assistant-diagnostic-log", "allow-assistant-begin-request", "allow-assistant-cancel-request",
+    "allow-freefall-check", "allow-freefall-engine", "allow-assistant-configured", "allow-assistant-models", "allow-assistant-set-key", "allow-assistant-chat", "allow-assistant-agent-turn", "allow-assistant-key-setup", "allow-assistant-diagnostic-log", "allow-assistant-begin-request", "allow-assistant-cancel-request",
     "allow-chatgpt-plan-status", "allow-chatgpt-plan-connect", "allow-chatgpt-plan-disconnect", "allow-chatgpt-plan-models", "allow-chatgpt-plan-agent-turn",
     "core:event:allow-listen", "core:event:allow-unlisten",
     "opener:allow-open-url",

@@ -10,7 +10,7 @@ import {createWorkspace} from '../src/domain/workspaces.ts';
 const vite=await createServer({server:{middlewareMode:true,hmr:false,watch:{ignored:['**/src-tauri/**']}},appType:'custom',optimizeDeps:{noDiscovery:true,entries:[]}});
 after(()=>vite.close());
 function setGlobal(key,value){Object.defineProperty(globalThis,key,{configurable:true,writable:true,value})}
-test('Freefall discovery runs only on request and reports compatibility without launching a task',async()=>{
+test('Freefall requires explicit start, reports status and stops on exit',async()=>{
  const dom=new JSDOM('<div id="root"></div>',{url:'http://localhost',pretendToBeVisual:true}),{window}=dom;
  const globals={window,document:window.document,navigator:window.navigator,localStorage:window.localStorage,HTMLElement:window.HTMLElement,Element:window.Element,Node:window.Node,MutationObserver:window.MutationObserver,IS_REACT_ACT_ENVIRONMENT:true,isTauri:true};
  const old=Object.keys(globals).map(key=>[key,Object.getOwnPropertyDescriptor(globalThis,key)]);
@@ -24,7 +24,12 @@ test('Freefall discovery runs only on request and reports compatibility without 
   const settingsHost=window.document.createElement('div');
   window.document.body.append(settingsHost);
   let status='compatible';
-  mockIPC(command=>{
+  const actions=[];
+  mockIPC((command,args)=>{
+    if(command==='freefall_engine'){
+      actions.push(args.action);
+      return {start:'starting',status:'connected',stop:'stopped'}[args.action];
+    }
     calls.push(command);
     if(command==='freefall_check')return status;
     if(command==='assistant_models')return [];
@@ -50,6 +55,19 @@ test('Freefall discovery runs only on request and reports compatibility without 
     assert.match(settingsHost.textContent,notice);
     assert.equal(check.disabled,false);
   }
+  assert.deepEqual(actions,[]);
+  status='compatible';
+  await act(async()=>check.click());
+  const button=pattern=>[...settingsHost.querySelectorAll('button')].find(b=>pattern.test(b.textContent));
+  await act(async()=>button(/Start test session|启动测试会话/).click());
+  await act(async()=>new Promise(resolve=>window.setTimeout(resolve,350)));
+  assert.match(settingsHost.textContent,/Local test session connected|本地测试会话已连接/);
+  await act(async()=>button(/Stop session|停止会话/).click());
+  assert.match(settingsHost.textContent,/engine stopped|引擎已停止/);
+  await act(async()=>button(/Start test session|启动测试会话/).click());
+  await act(async()=>root.unmount());
+  root=null;
+  assert.deepEqual(actions,['start','status','stop','start','stop']);
  }finally{
   if(root)await act(async()=>root.unmount());clearMocks();dom.window.close();
   for(const [key,descriptor] of old){if(descriptor)Object.defineProperty(globalThis,key,descriptor);else delete globalThis[key]}
