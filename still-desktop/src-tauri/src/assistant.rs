@@ -290,6 +290,113 @@ pub async fn assistant_set_key(webview:Webview,state:State<'_,AssistantState>,pr
     if key.is_empty(){keys.remove(&provider);}else{keys.insert(provider,key);}
     Ok(models)
 }
+const MAX_VOICE_BYTES: usize = 2 * 1024 * 1024;
+
+fn decode_voice_clip(audio: &str) -> Result<Vec<u8>, &'static str> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let too_large = "Voice recording is too large. Record a shorter question.";
+    let invalid = "Record a new question using WebM/Opus audio.";
+    if audio.len() > MAX_VOICE_BYTES.div_ceil(3) * 4 {
+        return Err(too_large);
+    }
+    let bytes = STANDARD.decode(audio).map_err(|_| invalid)?;
+    if bytes.len() > MAX_VOICE_BYTES {
+        return Err(too_large);
+    }
+    // Check the expected MediaRecorder container and codec markers before upload.
+    // The transcription endpoint performs the actual audio decode.
+    let header = &bytes[..bytes.len().min(16_384)];
+    if !header.starts_with(&[0x1a, 0x45, 0xdf, 0xa3])
+        || !header.windows(4).any(|w| w == b"webm")
+        || !header.windows(6).any(|w| w == b"A_OPUS")
+        || !header.windows(8).any(|w| w == b"OpusHead")
+    {
+        return Err(invalid);
+    }
+    Ok(bytes)
+}
+
+fn voice_transcript(value: &serde_json::Value) -> Result<String, String> {
+    let text = value["text"].as_str().unwrap_or_default().trim();
+    if text.is_empty() {
+        return Err("No speech detected. Try recording again.".into());
+    }
+    if text.encode_utf16().count() > 1_000 {
+        return Err("The transcript exceeds the 1,000-character question limit. Record a shorter question.".into());
+    }
+    Ok(text.to_owned())
+}
+
+#[tauri::command]
+pub async fn freefall_transcribe(
+    webview: Webview,
+    state: State<'_, AssistantState>,
+    requests: State<'_, AssistantRequests>,
+    audio: String,
+    request_id: String,
+) -> Result<String, String> {
+    crate::security::authorize(&webview)?;
+    requests.run(Some(request_id), async {
+        let key = state.keys.lock().map_err(|_| "AI settings are unavailable.")?
+            .get(&Provider::Openai).cloned().filter(|key| !key.trim().is_empty())
+            .ok_or("Connect an OpenAI API key in AI settings to transcribe voice questions.")?;
+        let clip = reqwest::multipart::Part::bytes(decode_voice_clip(&audio)?)
+            .file_name("question.webm")
+            .mime_str("audio/webm")
+            .map_err(|_| "Could not prepare the recording. Try recording again.")?;
+        let form = reqwest::multipart::Form::new()
+            .text("model", "gpt-4o-mini-transcribe")
+            .text("response_format", "json")
+            .part("file", clip);
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(45))
+            .redirect(reqwest::redirect::Policy::none())
+            .build().map_err(|_| "Could not start the transcription connection.")?;
+        let response = client.post("https://api.openai.com/v1/audio/transcriptions")
+            .bearer_auth(key).multipart(form).send().await
+            .map_err(|_| "Could not reach OpenAI for transcription. Check your connection and retry.")?;
+        if !response.status().is_success() {
+            return Err(match response.status().as_u16() {
+                400 | 413 | 415 | 422 => "OpenAI could not process the recording. Record a shorter question.".into(),
+                404 => "Check that your OpenAI project has access to gpt-4o-mini-transcribe.".into(),
+                status => openai_http_error(status),
+            });
+        }
+        let bytes = crate::chatgpt_auth::read_bounded(response, 32_768).await
+            .map_err(|_| "Could not read the transcription. Try a shorter question.")?;
+        let value = serde_json::from_slice(&bytes)
+            .map_err(|_| "OpenAI returned an unreadable transcript. Try again.")?;
+        voice_transcript(&value)
+    }).await
+}
+
+#[cfg(test)]
+mod voice_tests {
+    use super::{decode_voice_clip, voice_transcript, MAX_VOICE_BYTES};
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use serde_json::json;
+
+    #[test]
+    fn requires_bounded_webm_opus_markers() {
+        let header = b"\x1a\x45\xdf\xa3webmA_OPUSOpusHead";
+        assert_eq!(decode_voice_clip(&STANDARD.encode(header)).unwrap(), header);
+        assert!(decode_voice_clip("!").is_err());
+        assert!(decode_voice_clip(&STANDARD.encode(&header[..12])).is_err());
+        assert!(decode_voice_clip(&"A".repeat(MAX_VOICE_BYTES * 2)).is_err());
+        let mut oversized = header.to_vec();
+        oversized.resize(MAX_VOICE_BYTES + 1, 0);
+        assert!(decode_voice_clip(&STANDARD.encode(oversized)).is_err());
+    }
+
+    #[test]
+    fn returns_only_nonempty_bounded_transcript() {
+        assert_eq!(voice_transcript(&json!({"text":"  你好  "})).unwrap(), "你好");
+        assert!(voice_transcript(&json!({"text":"  "})).is_err());
+        assert!(voice_transcript(&json!({"text": "😀".repeat(501)})).is_err());
+        assert!(voice_transcript(&json!({"error":"secret"})).unwrap_err().find("secret").is_none());
+    }
+}
+
 #[tauri::command]
 pub async fn assistant_chat(webview:Webview,state:State<'_,AssistantState>,requests:State<'_,AssistantRequests>,request:Request,request_id:Option<String>) -> Result<Reply,String> {
     crate::security::authorize(&webview)?;
