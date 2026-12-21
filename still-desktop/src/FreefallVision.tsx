@@ -1,3 +1,4 @@
+import FreefallVoice from './FreefallVoice.tsx';
 import {useLayoutEffect,useRef,useState} from 'react';
 import {askFreefallVision,type VisionSelection} from './platform/assistant.ts';
 
@@ -8,6 +9,7 @@ export default function FreefallVision({selection,zh,snapshot}:{
   const [question,setQuestion]=useState('');
   const [answer,setAnswer]=useState('');
   const [error,setError]=useState('');
+  const [voice,setVoice]=useState(false);
   const [pending,setPending]=useState(false);
   const request=useRef<AbortController|null>(null);
   useLayoutEffect(()=>()=>request.current?.abort(),[]);
@@ -21,7 +23,7 @@ export default function FreefallVision({selection,zh,snapshot}:{
     setAnswer('');
   }
   async function ask(){
-    if(!image||!question.trim()||request.current)return;
+    if(voice||!image||!question.trim()||request.current)return;
     const controller=request.current=new AbortController();
     setPending(true);setError('');setAnswer('');
     try{
@@ -44,11 +46,17 @@ export default function FreefallVision({selection,zh,snapshot}:{
       <small>{zh?'确认后仅发送下图和问题至':'Only this still image and question will be sent to'} {label} · {model}</small>
       <img style={{width:'100%',maxHeight:'25vh',objectFit:'contain'}} alt={zh?'待发送的截图':'Snapshot for review'} src={'data:image/jpeg;base64,'+image}/>
       <textarea aria-label={zh?'关于截图的问题':'Question about this image'} placeholder={zh?'想了解什么？':'Ask about this image'} maxLength={1000}
-        disabled={pending} value={question} onInput={e=>{setQuestion(e.currentTarget.value);setAnswer('');setError('')}}/>
+        disabled={pending||voice} value={question} onInput={e=>{setQuestion(e.currentTarget.value);setAnswer('');setError('')}}/>
+      {provider==='openai'&&!pending&&<FreefallVoice zh={zh} onBusy={setVoice} onText={text=>{
+        const next=[question,text].filter(Boolean).join(' ');
+        setAnswer('');
+        if(next.length>1000){setError((zh?'合并后超过 1000 个字符。请手动复制所需内容。':'Combined text exceeds 1,000 characters. Copy the parts you need. ')+text);return}
+        setQuestion(next);setError('');
+      }}/>}
       <div className="assistant-row">
         {pending?<button type="button" onClick={cancel}>{zh?'取消请求':'Cancel request'}</button>:
-          <button type="button" disabled={!question.trim()} onClick={ask}>{zh?'发送截图和问题':'Send image and question'}</button>}
-        <button type="button" disabled={pending} onClick={()=>{setImage(null);setError('');setAnswer('');setQuestion('')}}>{zh?'丢弃截图':'Discard image'}</button>
+          <button type="button" disabled={voice||!question.trim()} onClick={ask}>{zh?'发送截图和问题':'Send image and question'}</button>}
+        <button type="button" disabled={pending||voice} onClick={()=>{setImage(null);setError('');setAnswer('');setQuestion('')}}>{zh?'丢弃截图':'Discard image'}</button>
       </div>
       <div role="status" style={{whiteSpace:'pre-wrap'}}>{pending?(zh?'正在分析…':'Analyzing…'):answer}</div>
     </>}
