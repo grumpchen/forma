@@ -174,6 +174,14 @@ unsafe extern "system" fn keyboard(code:i32,w:windows::Win32::Foundation::WPARAM
  let Some(app)=HOOK_APP.get() else{return CallNextHookEx(None,code,w,l)};
  let event=&*(l.0 as *const KBDLLHOOKSTRUCT);
  if event.flags.contains(LLKHF_INJECTED){return CallNextHookEx(None,code,w,l)}
+ // Leave Escape available to the foreground app, even during a session.
+ if event.vkCode==u32::from(VK_ESCAPE.0) {
+  let down=w.0==WM_KEYDOWN as usize||w.0==WM_SYSKEYDOWN as usize;
+  if app.state::<crate::freefall::Engine>().escape(down,event.time){
+   let owner=app.clone();
+   tauri::async_runtime::spawn(async move{let _=owner.emit_to("main","freefall-emergency-stop",());});
+  }
+ }
  if (w.0==WM_KEYUP as usize||w.0==WM_SYSKEYUP as usize)&&crate::window_input::take_hotkey_keyup(event.vkCode){return LRESULT(1)}
  let front=GetForegroundWindow();let mut process=0;GetWindowThreadProcessId(front,Some(&mut process));
  let still_context=process==std::process::id()||crate::app_panel::is_managed_foreground(app,front);

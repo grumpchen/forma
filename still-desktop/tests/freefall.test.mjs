@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createElement,act} from 'react';
 import {createRoot} from 'react-dom/client';
 import {JSDOM} from 'jsdom';
+import {emit} from '@tauri-apps/api/event';
 import {mockIPC,clearMocks} from '@tauri-apps/api/mocks';
 import {createServer} from 'vite';
 import {createWorkspace} from '../src/domain/workspaces.ts';
@@ -99,6 +100,14 @@ test('Freefall requires explicit start, reports status and stops on exit',async(
   assert.match(settingsHost.textContent,/engine stopped|引擎已停止/);
   await act(async()=>button(/Start test session|启动测试会话/).click());
   await act(async()=>new Promise(resolve=>window.setTimeout(resolve,350)));
+  await act(async()=>share());
+  assert.equal(calls.filter(c=>c==='freefall_frame').length,3);
+  await act(async()=>emit('freefall-emergency-stop'));
+  assert.equal(stops,4);
+  assert.equal(window.document.querySelector('video'),null);
+  assert.match(settingsHost.textContent,/engine stopped|引擎已停止/);
+  await act(async()=>button(/Start test session|启动测试会话/).click());
+  await act(async()=>new Promise(resolve=>window.setTimeout(resolve,350)));
   let finish;
   window.navigator.mediaDevices.getDisplayMedia=()=>new Promise(resolve=>{finish=resolve});
   await act(async()=>share());
@@ -106,9 +115,9 @@ test('Freefall requires explicit start, reports status and stops on exit',async(
   root=null;
   finish({getTracks:()=>[track]});
   await Promise.resolve();
-  assert.equal(stops,4);
-  assert.equal(calls.filter(c=>c==='freefall_frame').length,2);
-  assert.deepEqual(actions,Array(3).fill(['start','status','stop']).flat());
+  assert.equal(stops,5);
+  assert.equal(calls.filter(c=>c==='freefall_frame').length,3);
+  assert.deepEqual(actions,['start','status','stop','start','status','stop','start','status','start','status','stop']);
  }finally{
   if(root)await act(async()=>root.unmount());clearMocks();dom.window.close();
   for(const [key,descriptor] of old){if(descriptor)Object.defineProperty(globalThis,key,descriptor);else delete globalThis[key]}

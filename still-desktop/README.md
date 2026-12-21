@@ -79,6 +79,14 @@ Connect an image-capable model in AI settings. During sharing choose **Review a 
 
 The available connections are Gemini generateContent, OpenAI Chat Completions, OpenCode Go chat completions and the existing ChatGPT plan Responses transport. Each needs a model with image input. Use the existing desktop sign-in or API key settings. The native application also reads `GEMINI_API_KEY`, `OPENAI_API_KEY` and `OPENCODE_API_KEY` at startup. DeepSeek is excluded because its current adapter omits images. Answers are read-only and do not invoke tools or change the workspace.
 
+### Optional voice questions and emergency stop
+
+With an OpenAI API model selected, choose **Review a frame** and then **Record voice**. Recording requests microphone permission and stops after 30 seconds at most. Play back the clip locally or discard it. **Send audio to OpenAI for transcription** uploads the recording to the OpenAI audio transcriptions API using `gpt-4o-mini-transcribe` and your existing OpenAI API key. Usage may incur charges. A ChatGPT plan sign-in does not enable this control.
+
+The transcript goes into the editable question. The separate **Send image and question** button sends the reviewed image and text. Clips are limited to 2 MiB WebM/Opus. Cancelling a request does not retract already transmitted data.
+
+On Windows, tap Esc twice within 600 ms to stop the active test session, including when another app has focus. Both keystrokes also reach the foreground app. Holding the key down does not count as two taps. The visible Stop controls remain available.
+
 ### Developer setup
 
 For a Windows x64 debug build, install Git and 64-bit Python 3.13. From `still-desktop` run `py -3.13 -I scripts/stage-freefall.py`. This downloads the pinned v0.3.0 source and hash-locked dependencies into a local virtual environment. The debug app detects `src-tauri/freefall-runtime/Scripts/freefall.exe`. The environment depends on the original Python install and paths. Keep it out of release packages.

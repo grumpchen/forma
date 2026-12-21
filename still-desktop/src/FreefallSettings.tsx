@@ -1,3 +1,4 @@
+import {listen} from '@tauri-apps/api/event';
 import FreefallShare from './FreefallShare.tsx';
 import {useEffect,useRef,useState} from 'react';
 import {geminiAssistant,type VisionSelection} from './platform/assistant.ts';
@@ -29,6 +30,19 @@ export default function FreefallSettings({zh,busy,selection}:{zh:boolean;busy:bo
     if(owned.current)void geminiAssistant.freefallEngine('stop').catch(()=>{});
   },[]);
 
+  useEffect(()=>{
+    let closed=false;
+    const subscription=listen('freefall-emergency-stop',()=>{
+      if(closed||!owned.current)return;
+      generation.current++;
+      owned.current=false;
+      setStatus('stopped');
+    });
+    // The existing status poll also detects native stops if events are unavailable.
+    void subscription.catch(()=>{});
+    return ()=>{closed=true;void subscription.then(unlisten=>unlisten()).catch(()=>{})};
+  },[]);
+
   async function execute(action:'check'|'start'|'stop'|'status'){
     const id=++generation.current;
     if(action==='start')owned.current=true;
@@ -57,7 +71,7 @@ export default function FreefallSettings({zh,busy,selection}:{zh:boolean;busy:bo
 
   return <section className="assistant-memory" aria-label="Freefall">
     <strong>Freefall</strong>
-    <small>{zh?'可选择将一个窗口的图像发给本地 Freefall，不录音或控制桌面。停止共享或离开设置面板时结束会话。':'Optionally send one window to local Freefall. No audio or desktop control. Stopping sharing or leaving this panel ends the session.'}</small>
+    <small>{zh?'窗口画面仅在本地共享。录音转写和截图提问分别确认后发送。连按两次 Esc 停止会话。':'Window sharing stays local. Confirm audio and image uploads separately. Press Esc twice to end the session.'}</small>
     <div className="assistant-row">
       {!active&&<button type="button" disabled={busy||pending} onClick={()=>execute('check')}>{zh?'检测 Freefall 接口':'Check Freefall connection'}</button>}
       {(status==='compatible'||status==='stopped')&&<button type="button" disabled={busy} onClick={()=>execute('start')}>{zh?'启动测试会话':'Start test session'}</button>}

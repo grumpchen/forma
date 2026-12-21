@@ -92,7 +92,7 @@ export default function FreefallShare({zh,endSession,selection}:{zh:boolean;endS
   if(state==='sharing'||state==='selecting')return createPortal(
     <aside data-app-panel-occlusion="" className="assistant-memory" style={{position:'fixed',zIndex:2147483647,bottom:16,right:16,width:'min(320px,85vw)',maxHeight:'85vh',overflowY:'auto',background:'#202329',color:'#fff',padding:12,borderRadius:12,pointerEvents:'auto'}}>
       <button type="button" style={{position:'sticky',top:0,zIndex:1}} onClick={()=>stop()}>{zh?'停止共享':'Stop sharing'}</button>
-      <small>{state==='sharing'?(zh?'正在向 Freefall 共享窗口':'Sharing window with Freefall'):(zh?'请选择一个窗口':'Choose a window')}</small>
+      <small>{state==='sharing'?(zh?'本地共享中 · 连按两次 Esc 停止':'Sharing locally · Press Esc twice to stop'):(zh?'请选择一个窗口':'Choose a window')}</small>
       <video muted playsInline ref={preview} style={{width:'100%',maxHeight:'24vh'}}/>
       {state==='sharing'&&<FreefallVision key={JSON.stringify([selection.provider,selection.model,selection.ready])}
         zh={zh} selection={selection} snapshot={()=>latest.current}/>}

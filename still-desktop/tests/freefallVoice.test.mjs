@@ -44,12 +44,21 @@ test('OpenAI voice requires explicit audio review and separate image submission'
   await click('Record voice');assert.ok(button('Send image').disabled);
   await act(async()=>window.dispatchEvent(new window.Event('pagehide')));
   assert.equal(stops,2);
+  let finishTranscription,requestSignal;
+  window.transcribe=(_,signal)=>{requestSignal=signal;return new Promise(resolve=>{finishTranscription=resolve})};
+  await click('Record voice');await click('Stop recording');await click('Send audio');
+  await click('Cancel and discard');
+  assert.equal(requestSignal.aborted,true);
+  await act(async()=>finishTranscription('late text'));
+  assert.equal(document.querySelector('textarea').value,'question');
+  assert.equal(document.querySelector('audio'),null);
+  assert.equal(window.asks,0);
   let resolve;
   navigator.mediaDevices.getUserMedia=()=>new Promise(r=>resolve=r);
   await click('Record voice');
   await act(async()=>root.unmount());root=null;
   resolve(stream);await Promise.resolve();
-  assert.equal(stops,3);
+  assert.equal(stops,4);
  }finally{
   if(root)await act(async()=>root.unmount());
   await vite.close();window.close();

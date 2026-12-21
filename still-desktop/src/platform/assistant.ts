@@ -50,6 +50,13 @@ export const chatgptPlan = {
   disconnect:()=>invoke<boolean>('chatgpt_plan_disconnect'),
   models:()=>invoke<ChatgptPlanModel[]>('chatgpt_plan_models'),
 };
+export async function transcribeFreefall(audio:string,signal:AbortSignal):Promise<string>{
+  const text=await invokeAssistantRequest<string>('freefall_transcribe',{audio},signal);
+  signal.throwIfAborted();
+  if(typeof text!=='string'||!text.trim()||text.length>1000)throw new Error('Invalid transcript.');
+  return text.trim();
+}
+
 export type VisionSelection={provider:AssistantProvider;model:string;label:string;ready:boolean};
 
 export async function askFreefallVision(selection:VisionSelection,image:string,question:string,signal:AbortSignal){

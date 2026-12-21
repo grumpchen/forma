@@ -237,7 +237,40 @@ struct Frame {
     sent: oneshot::Sender<()>,
 }
 
+// Per-session state prevents a key from an earlier session arming Stop.
+#[cfg(any(windows, test))]
+#[derive(Default)]
+struct EscapeGesture {
+    pressed: bool,
+    first: Option<u32>,
+}
+
+#[cfg(any(windows, test))]
+impl EscapeGesture {
+    fn update(&mut self, down: bool, ms: u32) -> bool {
+        if !down {
+            self.pressed = false;
+            return false;
+        }
+        if self.pressed {
+            return false;
+        }
+        self.pressed = true;
+        if self
+            .first
+            .take()
+            .is_some_and(|first| ms.wrapping_sub(first) <= 600)
+        {
+            return true;
+        }
+        self.first = Some(ms);
+        false
+    }
+}
+
 struct Worker {
+    #[cfg(windows)]
+    escape: EscapeGesture,
     frames: tokio::sync::mpsc::Sender<Frame>,
     stop: oneshot::Sender<()>,
     status: watch::Receiver<&'static str>,
@@ -247,6 +280,24 @@ struct Worker {
 pub struct Engine(Mutex<Option<Worker>>);
 
 impl Engine {
+    // Invoked by the existing keyboard hook. Never wait on a lock or I/O.
+    #[cfg(windows)]
+    pub fn escape(&self, down: bool, ms: u32) -> bool {
+        let Ok(mut slot) = self.0.try_lock() else {
+            return false;
+        };
+        let Some(worker) = slot.as_mut() else {
+            return false;
+        };
+        if worker.task.is_finished() || !worker.escape.update(down, ms) {
+            return false;
+        }
+        if let Some(worker) = slot.take() {
+            let _ = worker.stop.send(());
+        }
+        true
+    }
+
     pub fn shutdown(&self) {
         if let Some(worker) = self.0.lock().unwrap().take() {
             let _ = worker.stop.send(());
@@ -273,6 +324,8 @@ impl Engine {
                         result
                     });
                     *slot = Some(Worker {
+                        #[cfg(windows)]
+                        escape: EscapeGesture::default(),
                         frames,
                         stop,
                         status,
@@ -446,6 +499,21 @@ async fn run(
 #[cfg(test)]
 mod engine_tests {
     use super::*;
+
+    #[test]
+    fn emergency_stop_requires_two_distinct_taps() {
+        let mut gesture = EscapeGesture::default();
+        assert!(!gesture.update(true, 10));
+        assert!(!gesture.update(true, 50));
+        assert!(!gesture.update(false, 100));
+        assert!(!gesture.update(true, 620));
+        assert!(!gesture.update(false, 700));
+        assert!(gesture.update(true, 1000));
+        let mut wrapped = EscapeGesture::default();
+        assert!(!wrapped.update(true, u32::MAX - 5));
+        assert!(!wrapped.update(false, 0));
+        assert!(wrapped.update(true, 20));
+    }
 
     #[tokio::test]
     async fn status_and_stop_do_not_spawn() {

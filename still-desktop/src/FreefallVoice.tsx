@@ -95,10 +95,17 @@ export default function FreefallVoice({zh,onBusy,onText}:{
       if(signal.aborted)return;
       if(!text)throw new Error();
       discard();onText(text);
-    }catch{
+    }catch(reason){
       if(signal.aborted)return;
       setPhase('review');
-      setError(zh?'转写失败，可重试或丢弃。':'Transcription failed. Retry or discard.');
+      const message=String(reason);
+      if(/API key|authorize this key/i.test(message))
+        setError(zh?'请在 AI 设置中重新连接 OpenAI API 密钥。':'Reconnect your OpenAI API key in AI settings.');
+      else if(/quota|rate limit/i.test(message))
+        setError(zh?'OpenAI 配额或速率已达上限，请检查账户或稍后重试。':'Check OpenAI billing or retry after the rate limit resets.');
+      else if(/no speech|shorter|question limit/i.test(message))
+        setError(zh?'未识别到语音或录音过长，请重新录制简短的问题。':'No speech detected or the clip is too long. Record a short question.');
+      else setError(zh?'转写失败，请检查网络和转写模型权限后重试。':'Check your connection and access to the transcription model, then retry.');
     }
   }
   return <>
