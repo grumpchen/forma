@@ -1253,8 +1253,28 @@ useEffect(()=>{const create=(event:Event)=>{const detail=(event as CustomEvent<{
   function cancelNoteDraft(){setNoteDraftProposal(null);setMessages(current=>settleAssistantConfirmation(current,t('cancelledNoChanges')))}
 
   function modelSelect(id:string){return <select id={id} aria-label={t('aiModel')} value={modelsByProvider[provider].includes(model)?`${provider}::${model}`:''} onChange={event=>chooseModel(event.target.value)} disabled={busy||!!queuedReply||libraryWorking||!!libraryProposal||!!fileProposal||!!calendarProposal||!!noteDraftProposal||!!flashcardProposal||!!agentNotesPending||!PROVIDERS.some(value=>modelsByProvider[value].length)}><option value="" disabled>{configured?t('loadingModels'):t('chooseModel')}</option>{PROVIDERS.map(value=><optgroup key={value} label={PROVIDER_NAMES[value]}>{modelsByProvider[value].length?modelsByProvider[value].map(name=><option key={name} value={`${value}::${name}`}>{value==='chatgpt'?planModelLabels[name]??name:name}</option>):<option disabled value={`${value}::__connect`}>{t('connectInSettings')}</option>}</optgroup>)}</select>}
+  const [freefall,setFreefall]=useState<'idle'|'checking'|'missing'|'compatible'|'timeout'|'failed'>('idle');
+  async function checkFreefall(){
+    setFreefall('checking');
+    try{setFreefall(await geminiAssistant.checkFreefall())}
+    catch{setFreefall('failed')}
+  }
+  const freefallMessages={
+    idle:['Check local tools only. No screen or microphone access.','仅检测本地工具，不访问屏幕或麦克风。'],
+    checking:['Checking Freefall…','正在检测 Freefall…'],
+    missing:['Set FORMA_FREEFALL_CLI to the full Freefall CLI path and restart formā.','请将 FORMA_FREEFALL_CLI 设为 Freefall 命令行程序的完整路径，然后重启 formā。'],
+    compatible:['MCP tools detected. Desktop control has not been tested.','已检测到 MCP 工具。尚未验证桌面控制。'],
+    timeout:['Freefall did not respond within 10 seconds.','Freefall 未在 10 秒内响应。'],
+    failed:['Check the CLI path and Freefall MCP version.','请检查命令行程序路径和 Freefall MCP 版本。'],
+  };
   const settingsForm=<form className="assistant-settings" onSubmit={event=>{event.preventDefault();if(provider==='chatgpt')void connectPlan();else void connect()}}>
       <label>{t('aiProvider')}<select value={provider} disabled={busy} onChange={event=>changeProvider(event.target.value as AssistantProvider)}>{PROVIDERS.map(value=><option key={value} value={value}>{PROVIDER_NAMES[value]}</option>)}</select></label>
+      {geminiAssistant.available&&<section className="assistant-memory">
+        <button type="button" disabled={busy||freefall==='checking'} onClick={checkFreefall}>
+          {locale==='zh-CN'?'检测 Freefall 接口':'Check Freefall connection'}
+        </button>
+        <small role="status">{freefallMessages[freefall][locale==='zh-CN'?1:0]}</small>
+      </section>}
       {settingsHost&&<label>{t('aiModel')}{modelSelect('console-ai-model')}</label>}
       {settingsHost&&error&&<p className="assistant-error" role="alert">{error}</p>}
       {provider==='chatgpt'?<>

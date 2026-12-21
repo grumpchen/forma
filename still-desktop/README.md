@@ -62,3 +62,11 @@ The isolated web preview verified both tray/card picker entry points, search and
 Design and acceptance steps: docs/plans/2026-10-05-open-app-picker.md and docs/plans/2026-10-05-managed-app-panels.md. The current release is `../ver0.18.exe`; its preview is `../ver0.18-app-picker-preview.png`. The original source archive is retained at `../archive/source-archives/still-desktop-source.zip`. Historical executables and preview proofs remain available under `../archive/`.
 
 Development: Tauri 2 + React + TypeScript. Run frontend tests serially (`pnpm test`) because visual-rendering tests share a Vite port. Run the Windows native fixture suite serially (`cargo test --offline -- --test-threads=1`) because it creates and manipulates desktop windows. Type-check and build with `pnpm check` and `pnpm build`. See [the current architecture note](docs/architecture/current.md) for module ownership, plugin limits, persistence, and DPI verification scope.
+
+## Freefall connection check (experimental)
+
+In the desktop AI settings, choose **Check Freefall connection**. The current developer build requires a trusted local Freefall 0.3.0 CLI. Set the environment variable `FORMA_FREEFALL_CLI` to its absolute executable path before starting formā. On Windows use the CLI .exe, not an MSI or a GUI launcher. The child runs as your user and inherits the process environment. Only configure software you trust.
+
+The check starts the CLI with the single argument `mcp`, negotiates MCP 2025-06-18 over stdio and lists tools. It checks for observation, task start, status and stop, then terminates the child. A ten-second timeout bounds discovery. No provider request, microphone recording, screenshot or desktop action is requested. A successful check confirms tool discovery only. The Live session, brain connection, desktop permissions and bundled runtime remain future work.
+
+To repeat the optional integration test with the same environment variable set, run `cargo test real_freefall_cli -- --ignored` in `src-tauri`.
