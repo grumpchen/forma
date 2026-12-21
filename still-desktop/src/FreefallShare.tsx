@@ -1,11 +1,13 @@
 import {useLayoutEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
-import {geminiAssistant} from './platform/assistant.ts';
+import FreefallVision from './FreefallVision.tsx';
+import {geminiAssistant,type VisionSelection} from './platform/assistant.ts';
 
-export default function FreefallShare({zh,endSession}:{zh:boolean;endSession:()=>void}){
+export default function FreefallShare({zh,endSession,selection}:{zh:boolean;endSession:()=>void;selection:VisionSelection}){
   const [state,setState]=useState<'idle'|'selecting'|'sharing'|'invalid'|'error'>('idle');
   const session=useRef<AbortController|null>(null);
   const preview=useRef<HTMLVideoElement>(null);
+  const latest=useRef<string|null>(null);
   const sent=useRef(false);
   useLayoutEffect(()=>()=>session.current?.abort(),[]);
 
@@ -31,6 +33,7 @@ export default function FreefallShare({zh,endSession}:{zh:boolean;endSession:()=
       let timer:number|undefined;
       signal.addEventListener('abort',()=>{
         window.clearTimeout(timer);
+        latest.current=null;
         release();
         if(video)video.srcObject=null;
       },{once:true});
@@ -73,7 +76,9 @@ export default function FreefallShare({zh,endSession}:{zh:boolean;endSession:()=
             const jpeg=canvas.toDataURL('image/jpeg',0.75);
             if(!jpeg.startsWith('data:image/jpeg;base64,'))throw new Error();
             sent.current=true;
-            await geminiAssistant.freefallFrame(jpeg.split(',')[1]);
+            const image=jpeg.split(',')[1];
+            await geminiAssistant.freefallFrame(image);
+            if(!signal.aborted)latest.current=image;
           }
           if(!signal.aborted)timer=window.setTimeout(send,1000);
         }catch{if(!signal.aborted)stop('error')}
@@ -85,10 +90,12 @@ export default function FreefallShare({zh,endSession}:{zh:boolean;endSession:()=
   }
 
   if(state==='sharing'||state==='selecting')return createPortal(
-    <aside data-app-panel-occlusion="" className="assistant-memory" style={{position:'fixed',zIndex:2147483647,bottom:16,right:16,width:'min(220px,85vw)',background:'#202329',color:'#fff',padding:12,borderRadius:12,pointerEvents:'auto'}}>
-      <button type="button" onClick={()=>stop()}>{zh?'停止共享':'Stop sharing'}</button>
+    <aside data-app-panel-occlusion="" className="assistant-memory" style={{position:'fixed',zIndex:2147483647,bottom:16,right:16,width:'min(320px,85vw)',maxHeight:'85vh',overflowY:'auto',background:'#202329',color:'#fff',padding:12,borderRadius:12,pointerEvents:'auto'}}>
+      <button type="button" style={{position:'sticky',top:0,zIndex:1}} onClick={()=>stop()}>{zh?'停止共享':'Stop sharing'}</button>
       <small>{state==='sharing'?(zh?'正在向 Freefall 共享窗口':'Sharing window with Freefall'):(zh?'请选择一个窗口':'Choose a window')}</small>
       <video muted playsInline ref={preview} style={{width:'100%',maxHeight:'24vh'}}/>
+      {state==='sharing'&&<FreefallVision key={JSON.stringify([selection.provider,selection.model,selection.ready])}
+        zh={zh} selection={selection} snapshot={()=>latest.current}/>}
     </aside>,document.body);
   return <>
     <div className="assistant-row"><button type="button" onClick={start}>{zh?'共享一个窗口':'Share one window'}</button></div>

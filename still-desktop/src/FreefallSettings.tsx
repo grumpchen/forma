@@ -1,6 +1,6 @@
 import FreefallShare from './FreefallShare.tsx';
 import {useEffect,useRef,useState} from 'react';
-import {geminiAssistant} from './platform/assistant.ts';
+import {geminiAssistant,type VisionSelection} from './platform/assistant.ts';
 
 const messages={
   idle:['Check local tools before starting a test session.','请先检测本地工具，再启动测试会话。'],
@@ -17,7 +17,7 @@ const messages={
 };
 type Status=keyof typeof messages;
 
-export default function FreefallSettings({zh,busy}:{zh:boolean;busy:boolean}){
+export default function FreefallSettings({zh,busy,selection}:{zh:boolean;busy:boolean;selection:VisionSelection}){
   const [status,setStatus]=useState<Status>('idle');
   const owned=useRef(false);
   const generation=useRef(0);
@@ -64,6 +64,6 @@ export default function FreefallSettings({zh,busy}:{zh:boolean;busy:boolean}){
       {(active||status==='stopping')&&<button type="button" disabled={pending} onClick={()=>execute('stop')}>{zh?'停止会话':'Stop session'}</button>}
     </div>
     <small role="status">{messages[status][zh?1:0]}</small>
-    {status==='connected'&&<FreefallShare zh={zh} endSession={()=>void execute("stop")}/>}
+    {status==='connected'&&<FreefallShare selection={selection} zh={zh} endSession={()=>void execute("stop")}/>}
   </section>;
 }

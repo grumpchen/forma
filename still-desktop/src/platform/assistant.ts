@@ -50,6 +50,32 @@ export const chatgptPlan = {
   disconnect:()=>invoke<boolean>('chatgpt_plan_disconnect'),
   models:()=>invoke<ChatgptPlanModel[]>('chatgpt_plan_models'),
 };
+export type VisionSelection={provider:AssistantProvider;model:string;label:string;ready:boolean};
+
+export async function askFreefallVision(selection:VisionSelection,image:string,question:string,signal:AbortSignal){
+  const {provider,model,ready}=selection;
+  const prompt=question.trim();
+  if(!ready||!model||provider==='deepseek'||!prompt||prompt.length>1000||!image.startsWith('/9j/')||image.length>ASSISTANT_IMAGE_MAX_BASE64_LENGTH)
+    throw new Error('A connected vision model, JPEG and question are required.');
+  const session_id=crypto.randomUUID();
+  let reply:AssistantReply;
+  if(provider==='chatgpt'){
+    const turn=await invokeAssistantRequest<ProviderAgentTurn>('chatgpt_plan_agent_turn',{request:{
+      provider:'openai',model,session_id,freefall_vision:true,image,messages:[{role:'user',content:prompt}]
+    }},signal);
+    if(turn.kind!=='final')throw new Error('Unexpected tool request.');
+    reply=parseAssistantReply(turn.response);
+  }else{
+    reply=await geminiAssistant.send({provider,model,session_id,image,context:'',reply_only:true,
+      messages:[{role:'user',text:prompt}]},signal);
+  }
+  signal.throwIfAborted();
+  if(!reply.reply.trim()||reply.intent==='workspace_action'||reply.intent==='layout'||reply.actions.length||reply.layout.length||
+    reply.workbenchActions?.length||reply.fileProposals?.length||reply.libraryProposal||reply.calendarProposals?.length)
+    throw new Error('Expected a read-only answer.');
+  return reply.reply;
+}
+
 export const geminiAssistant = {
   available:isTauri(),
   freefallFrame:(image:string)=>invoke<void>("freefall_frame",{image}),

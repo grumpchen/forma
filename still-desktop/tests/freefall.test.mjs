@@ -114,3 +114,87 @@ test('Freefall requires explicit start, reports status and stops on exit',async(
   for(const [key,descriptor] of old){if(descriptor)Object.defineProperty(globalThis,key,descriptor);else delete globalThis[key]}
  }
 });
+
+test('vision sends only the reviewed screenshot and question to the selected provider',async()=>{
+ const dom=new JSDOM('<div id="root"></div>',{url:'http://localhost',pretendToBeVisual:true});
+ const {window}=dom;
+ const globals={window,document:window.document,navigator:window.navigator,HTMLElement:window.HTMLElement,Element:window.Element,Node:window.Node,IS_REACT_ACT_ENVIRONMENT:true,isTauri:true};
+ const old=Object.keys(globals).map(key=>[key,Object.getOwnPropertyDescriptor(globalThis,key)]);
+ let root;
+ try{
+  for(const [key,value] of Object.entries(globals))setGlobal(key,value);
+  window.__TAURI_INTERNALS__={};
+  const calls=[];
+  let fail=false,tool=false,delayed=false,complete,cancelId;
+  let pendingId;
+  mockIPC((command,args)=>{
+    if(command==='assistant_begin_request')return;
+    if(command==='assistant_cancel_request'){cancelId=args.requestId;return}
+    if(tool)return {kind:'tool_calls',calls:[]};
+    if(delayed){
+      pendingId=args.requestId;
+      return new Promise(resolve=>{complete=resolve});
+    }
+    calls.push([command,args.request]);
+    if(fail)throw new Error('test transport failure');
+    const response={intent:'chat',reply:'Visible text',layout:[],actions:[]};
+    return command==='assistant_chat'?response:{kind:'final',response};
+  });
+  const {default:Vision}=await vite.ssrLoadModule('/src/FreefallVision.tsx');
+  const {askFreefallVision}=await vite.ssrLoadModule('/src/platform/assistant.ts');
+  const selection={provider:'openai',model:'gpt-4o',label:'OpenAI',ready:true};
+  let image='/9j/AQ==';
+  root=createRoot(window.document.querySelector('#root'));
+  await act(async()=>root.render(createElement(Vision,{zh:false,selection,snapshot:()=>image})));
+  const click=async text=>act(async()=>[...window.document.querySelectorAll('button')].find(b=>b.textContent===text).click());
+  await click('Review a frame');
+  image='/9j/Ag==';
+  const input=window.document.querySelector('textarea');
+  await act(async()=>{
+    Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype,'value').set.call(input,'What is visible?');
+    input.dispatchEvent(new window.Event('input',{bubbles:true}));
+    input.dispatchEvent(new window.Event('change',{bubbles:true}));
+  });
+  assert.equal(calls.length,0);
+  await click('Send image and question');
+  assert.equal(calls.length,1);
+  const [cmd,request]=calls[0];
+  assert.equal(cmd,'assistant_chat');
+  assert.equal(request.image,'/9j/AQ==');
+  assert.equal(request.context,'');
+  assert.equal(request.reply_only,true);
+  assert.deepEqual(request.messages,[{role:'user',text:'What is visible?'}]);
+  assert.match(window.document.body.textContent,/Visible text/);
+  await click('Discard image');
+  assert.equal(window.document.querySelector('img'),null);
+  for(const provider of ['gemini','chatgpt','opencode']){
+    await askFreefallVision({...selection,provider},image,'Describe',new AbortController().signal);
+    const [command,wire]=calls.at(-1);
+    assert.equal(command,provider==='chatgpt'?'chatgpt_plan_agent_turn':'assistant_chat');
+    if(provider==='chatgpt')assert.equal(wire.freefall_vision,true);
+    assert.equal(wire.image,image);
+  }
+  for(const options of [{provider:'deepseek'},{ready:false}]){
+    await assert.rejects(askFreefallVision({...selection,...options},image,'Describe',new AbortController().signal));
+  }
+  assert.equal(calls.length,4);
+  tool=true;
+  await assert.rejects(askFreefallVision({...selection,provider:'chatgpt'},image,'Describe',new AbortController().signal),/tool request/);
+  tool=false;delayed=true;
+  const controller=new AbortController();
+  const pending=askFreefallVision(selection,image,'Describe',controller.signal);
+  await new Promise(resolve=>setTimeout(resolve,0));
+  controller.abort();
+  assert.ok(pendingId);
+  assert.equal(cancelId,pendingId);
+  complete({intent:'chat',reply:'Late reply',layout:[],actions:[]});
+  await assert.rejects(pending,{name:'AbortError'});
+  delayed=false;
+  fail=true;
+  await assert.rejects(askFreefallVision(selection,image,'Describe',new AbortController().signal));
+ }finally{
+  if(root)await act(async()=>root.unmount());
+  clearMocks();window.close();
+  for(const [key,descriptor] of old){if(descriptor)Object.defineProperty(globalThis,key,descriptor);else delete globalThis[key]}
+ }
+});

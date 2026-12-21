@@ -71,7 +71,13 @@ In desktop AI settings choose **Check Freefall connection**, then **Start test s
 
 After connecting, choose **Share one window** and select a single window in the system picker. The test rejects entire displays, tabs and sources with an unknown type. A floating video preview includes **Stop sharing**. Use a non-sensitive test window. Everything visible inside that window can appear in the images.
 
-The desktop client sends JPEGs up to 1280 × 720 at most once per second to the authenticated local test process. Freefall keeps recent frames in memory. The client does not request model interpretation or store screenshots. Ending an active share also stops the engine to clear its frame history. If the WebView cannot provide a verified window, the test does not fall back to screen capture.
+The desktop client sends JPEGs up to 1280 × 720 at most once per second to the authenticated local test process. Freefall keeps recent frames in memory. The local stream is not forwarded to a model. The client does not save screenshots to disk. Ending an active share also stops the engine to clear its frame history. If the WebView cannot provide a verified window, the test does not fall back to screen capture.
+
+### Ask a model about a still image
+
+Connect an image-capable model in AI settings. During sharing choose **Review a frame**. Check the frozen image and the provider and model shown beside it. Enter a question and choose **Send image and question**. This sends one JPEG and the question through the existing formā provider connection. It excludes conversation history and workspace contents. The local video continues independently. Discard the still to choose another. Cancelling stops waiting for an answer but cannot retract an image already sent.
+
+The available connections are Gemini generateContent, OpenAI Chat Completions, OpenCode Go chat completions and the existing ChatGPT plan Responses transport. Each needs a model with image input. Use the existing desktop sign-in or API key settings. The native application also reads `GEMINI_API_KEY`, `OPENAI_API_KEY` and `OPENCODE_API_KEY` at startup. DeepSeek is excluded because its current adapter omits images. Answers are read-only and do not invoke tools or change the workspace.
 
 ### Developer setup
 
