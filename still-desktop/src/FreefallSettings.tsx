@@ -1,3 +1,4 @@
+import FreefallShare from './FreefallShare.tsx';
 import {useEffect,useRef,useState} from 'react';
 import {geminiAssistant} from './platform/assistant.ts';
 
@@ -56,12 +57,13 @@ export default function FreefallSettings({zh,busy}:{zh:boolean;busy:boolean}){
 
   return <section className="assistant-memory" aria-label="Freefall">
     <strong>Freefall</strong>
-    <small>{zh?'仅测试连接，不采集屏幕、录音或控制桌面。离开设置面板时停止。':'Connection test only. No screen, microphone or desktop control. Leaving this panel ends the session.'}</small>
+    <small>{zh?'可选择将一个窗口的图像发给本地 Freefall，不录音或控制桌面。停止共享或离开设置面板时结束会话。':'Optionally send one window to local Freefall. No audio or desktop control. Stopping sharing or leaving this panel ends the session.'}</small>
     <div className="assistant-row">
       {!active&&<button type="button" disabled={busy||pending} onClick={()=>execute('check')}>{zh?'检测 Freefall 接口':'Check Freefall connection'}</button>}
       {(status==='compatible'||status==='stopped')&&<button type="button" disabled={busy} onClick={()=>execute('start')}>{zh?'启动测试会话':'Start test session'}</button>}
       {(active||status==='stopping')&&<button type="button" disabled={pending} onClick={()=>execute('stop')}>{zh?'停止会话':'Stop session'}</button>}
     </div>
     <small role="status">{messages[status][zh?1:0]}</small>
+    {status==='connected'&&<FreefallShare zh={zh} endSession={()=>void execute("stop")}/>}
   </section>;
 }

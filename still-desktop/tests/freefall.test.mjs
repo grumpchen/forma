@@ -62,12 +62,45 @@ test('Freefall requires explicit start, reports status and stops on exit',async(
   await act(async()=>button(/Start test session|启动测试会话/).click());
   await act(async()=>new Promise(resolve=>window.setTimeout(resolve,350)));
   assert.match(settingsHost.textContent,/Local test session connected|本地测试会话已连接/);
-  await act(async()=>button(/Stop session|停止会话/).click());
+  const track=new EventTarget();
+  let surface='monitor',stops=0;
+  Object.assign(track,{readyState:'live',stop(){stops++},getSettings:()=>({displaySurface:surface})});
+  window.navigator.mediaDevices={getDisplayMedia:async options=>{
+    assert.equal(options.audio,false);
+    return {getTracks:()=>[track],getVideoTracks:()=>[track]};
+  }};
+  const share=()=>button(/Share one window|共享一个窗口/).click();
+  await act(async()=>share());
+  assert.equal(stops,1);
+  assert.ok(!calls.includes('freefall_frame'));
+  surface='window';
+  window.HTMLVideoElement.prototype.play=async function(){
+    for(const [key,value] of Object.entries({videoWidth:2560,videoHeight:1440,readyState:3}))Object.defineProperty(this,key,{value});
+  };
+  window.HTMLCanvasElement.prototype.getContext=()=>({drawImage(){}});
+  window.HTMLCanvasElement.prototype.toDataURL=function(type){
+    assert.equal(type,'image/jpeg');assert.equal(this.width,1280);assert.equal(this.height,720);
+    return 'data:image/jpeg;base64,/9j/2Q==';
+  };
+  await act(async()=>share());
+  assert.equal(calls.filter(c=>c==='freefall_frame').length,1);
+  const stop=[...window.document.querySelectorAll('button')].find(b=>/Stop sharing|停止共享/.test(b.textContent));
+  await act(async()=>stop.click());
+  assert.equal(stops,2);
+  assert.equal(window.document.querySelector('video'),null);
   assert.match(settingsHost.textContent,/engine stopped|引擎已停止/);
   await act(async()=>button(/Start test session|启动测试会话/).click());
+  await act(async()=>new Promise(resolve=>window.setTimeout(resolve,350)));
+  let finish;
+  window.navigator.mediaDevices.getDisplayMedia=()=>new Promise(resolve=>{finish=resolve});
+  await act(async()=>share());
   await act(async()=>root.unmount());
   root=null;
-  assert.deepEqual(actions,['start','status','stop','start','stop']);
+  finish({getTracks:()=>[track]});
+  await Promise.resolve();
+  assert.equal(stops,3);
+  assert.equal(calls.filter(c=>c==='freefall_frame').length,1);
+  assert.deepEqual(actions,['start','status','stop','start','status','stop']);
  }finally{
   if(root)await act(async()=>root.unmount());clearMocks();dom.window.close();
   for(const [key,descriptor] of old){if(descriptor)Object.defineProperty(globalThis,key,descriptor);else delete globalThis[key]}
