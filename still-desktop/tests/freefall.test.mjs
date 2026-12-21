@@ -91,6 +91,14 @@ test('Freefall requires explicit start, reports status and stops on exit',async(
   assert.match(settingsHost.textContent,/engine stopped|引擎已停止/);
   await act(async()=>button(/Start test session|启动测试会话/).click());
   await act(async()=>new Promise(resolve=>window.setTimeout(resolve,350)));
+  await act(async()=>share());
+  assert.equal(calls.filter(c=>c==='freefall_frame').length,2);
+  await act(async()=>track.dispatchEvent(new Event('ended')));
+  assert.equal(stops,3);
+  assert.equal(window.document.querySelector('video'),null);
+  assert.match(settingsHost.textContent,/engine stopped|引擎已停止/);
+  await act(async()=>button(/Start test session|启动测试会话/).click());
+  await act(async()=>new Promise(resolve=>window.setTimeout(resolve,350)));
   let finish;
   window.navigator.mediaDevices.getDisplayMedia=()=>new Promise(resolve=>{finish=resolve});
   await act(async()=>share());
@@ -98,9 +106,9 @@ test('Freefall requires explicit start, reports status and stops on exit',async(
   root=null;
   finish({getTracks:()=>[track]});
   await Promise.resolve();
-  assert.equal(stops,3);
-  assert.equal(calls.filter(c=>c==='freefall_frame').length,1);
-  assert.deepEqual(actions,['start','status','stop','start','status','stop']);
+  assert.equal(stops,4);
+  assert.equal(calls.filter(c=>c==='freefall_frame').length,2);
+  assert.deepEqual(actions,Array(3).fill(['start','status','stop']).flat());
  }finally{
   if(root)await act(async()=>root.unmount());clearMocks();dom.window.close();
   for(const [key,descriptor] of old){if(descriptor)Object.defineProperty(globalThis,key,descriptor);else delete globalThis[key]}

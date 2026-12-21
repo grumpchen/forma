@@ -62,7 +62,7 @@ fn main() {
             automation_runtime::automation_ticks_since, automation_runtime::automation_runtime_status, automation_runtime::window_minimize_to_tray,
             media_controls::media_current,media_controls::media_next,media_controls::media_previous,media_controls::media_toggle,
             system_volume::system_volume,
-            freefall::freefall_check, freefall::freefall_engine, assistant::assistant_configured, assistant::assistant_models, assistant::assistant_set_key, assistant::assistant_chat, assistant::assistant_agent_turn, assistant::assistant_key_setup, assistant::assistant_diagnostic_log, assistant::assistant_begin_request, assistant::assistant_cancel_request,
+            freefall::freefall_check, freefall::freefall_engine, freefall::freefall_frame, assistant::assistant_configured, assistant::assistant_models, assistant::assistant_set_key, assistant::assistant_chat, assistant::assistant_agent_turn, assistant::assistant_key_setup, assistant::assistant_diagnostic_log, assistant::assistant_begin_request, assistant::assistant_cancel_request,
             chatgpt_plan::chatgpt_plan_status, chatgpt_plan::chatgpt_plan_connect, chatgpt_plan::chatgpt_plan_disconnect, chatgpt_plan::chatgpt_plan_models, chatgpt_plan::chatgpt_plan_agent_turn,
             chrome::chrome_open, capture::widget_capture, capture::widget_export,
             files::files_choose,files::files_save_to_directory,files::files_still_inbox, files::files_list,files::files_search,files::files_library_search, files::files_open,files::files_reuse,files::files_preview,files::files_extract_pdf_text,files::files_move_resource,files::files_manage_resource,

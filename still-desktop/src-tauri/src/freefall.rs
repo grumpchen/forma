@@ -232,7 +232,13 @@ pub enum Action {
     Stop,
 }
 
+struct Frame {
+    jpeg: Vec<u8>,
+    sent: oneshot::Sender<()>,
+}
+
 struct Worker {
+    frames: tokio::sync::mpsc::Sender<Frame>,
     stop: oneshot::Sender<()>,
     status: watch::Receiver<&'static str>,
     task: JoinHandle<&'static str>,
@@ -259,13 +265,19 @@ impl Engine {
                         return "missing";
                     };
                     let (stop, cancel) = oneshot::channel();
+                    let (frames, input) = tokio::sync::mpsc::channel(1);
                     let (tx, status) = watch::channel("starting");
                     let task = tokio::spawn(async move {
-                        let result = run(cmd, cancel, &tx).await;
+                        let result = run(cmd, cancel, &tx, input).await;
                         tx.send_replace(result);
                         result
                     });
-                    *slot = Some(Worker { stop, status, task });
+                    *slot = Some(Worker {
+                        frames,
+                        stop,
+                        status,
+                        task,
+                    });
                 }
                 return slot.as_ref().map_or("stopped", |w| *w.status.borrow());
             }
@@ -315,7 +327,7 @@ async fn connect(port: u16, token: &str) -> Option<WebSocketStream<TcpStream>> {
     let nonce = random_token();
     let proof = hmac::sign(&key, format!("freefall owner app\n{nonce}").as_bytes());
     let proof: String = proof.as_ref().iter().map(|b| format!("{b:02x}")).collect();
-    let init = json!({"type":"session.create","data":{"mode":"dry-run","modes":["dry-run"],"confirmations":true,"owner_nonce":nonce,"owner_proof":proof}});
+    let init = json!({"type":"session.create","data":{"capture":"app","app_notes":false,"mode":"dry-run","modes":["dry-run"],"confirmations":true,"owner_nonce":nonce,"owner_proof":proof}});
     ws.send(Message::text(init.to_string())).await.ok()?;
     let reply: Value = serde_json::from_str(ws.next().await?.ok()?.to_text().ok()?).ok()?;
     if reply["type"] != "session.created" {
@@ -342,6 +354,7 @@ async fn run(
     mut cmd: tokio::process::Command,
     mut cancel: oneshot::Receiver<()>,
     status: &watch::Sender<&'static str>,
+    mut input: tokio::sync::mpsc::Receiver<Frame>,
 ) -> &'static str {
     let Ok(listener) = std::net::TcpListener::bind(("127.0.0.1", 0)) else {
         return "failed";
@@ -392,17 +405,34 @@ async fn run(
                 Err(_) => return "timeout",
             };
         status.send_replace("connected");
-        while let Some(Ok(msg)) = ws.next().await {
-            if msg.is_close() {
-                break;
-            }
-            if msg.is_ping() && ws.flush().await.is_err() {
-                break;
+        let start = std::time::Instant::now();
+        let mut sequence = 0u32;
+        loop {
+            tokio::select! {
+                message=ws.next()=>{
+                    let Some(Ok(msg))=message else{break};
+                    if msg.is_close(){break}
+                    if msg.is_ping() && ws.flush().await.is_err(){break}
+                    if let Message::Text(text)=msg {
+                        let Ok(event)=serde_json::from_str::<Value>(&text) else{break};
+                        if event["type"]=="error"{break}
+                    }
+                }
+                request=input.recv()=>{
+                    let Some(frame)=request else{break};
+                    if frame.sent.is_closed(){continue}
+                    let Some(next)=sequence.checked_add(1) else{break};
+                    sequence=next;
+                    let send=write_frame(&mut ws,sequence,start.elapsed().as_secs_f64(),frame.jpeg);
+                    if !matches!(tokio::time::timeout(Duration::from_secs(2),send).await,Ok(Ok(()))){break}
+                    let _=frame.sent.send(());
+                }
             }
         }
         "failed"
     };
     let state = tokio::select! {
+        biased;
         _=&mut cancel=>"stopped",
         _=child.wait()=>return "failed",
         state=session=>state
@@ -466,5 +496,178 @@ mod engine_tests {
         }
         engine.control(Action::Start).await;
         assert_eq!(engine.control(Action::Stop).await, "stopped");
+    }
+}
+
+fn decode_frame(encoded: &str) -> Result<Vec<u8>, &'static str> {
+    use base64::Engine as _;
+    use image::ImageDecoder;
+    let invalid = "Invalid window frame";
+    if encoded.len() > 2 * 1024 * 1024 {
+        return Err(invalid);
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .map_err(|_| invalid)?;
+    let decoder =
+        image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(&bytes)).map_err(|_| invalid)?;
+    let (width, height) = decoder.dimensions();
+    if width == 0 || height == 0 || width > 1280 || height > 720 {
+        return Err(invalid);
+    }
+    // Reject truncated or malformed data before forwarding to the local process.
+    let mut pixels = vec![0; decoder.total_bytes() as usize];
+    decoder.read_image(&mut pixels).map_err(|_| invalid)?;
+    Ok(bytes)
+}
+
+#[tauri::command]
+pub async fn freefall_frame(
+    webview: tauri::Webview,
+    engine: tauri::State<'_, Engine>,
+    image: String,
+) -> Result<(), String> {
+    crate::security::authorize(&webview)?;
+    engine.forward(image).await.map_err(str::to_owned)
+}
+
+impl Engine {
+    async fn forward(&self, image: String) -> Result<(), &'static str> {
+        let closed = "No connected Freefall session";
+        let frames = {
+            let slot = self.0.lock().unwrap();
+            let worker = slot.as_ref().ok_or(closed)?;
+            if *worker.status.borrow() != "connected" {
+                return Err(closed);
+            }
+            worker.frames.clone()
+        };
+        let permit = frames
+            .try_reserve()
+            .map_err(|_| "Frame queue unavailable")?;
+        let jpeg = tokio::task::spawn_blocking(move || decode_frame(&image))
+            .await
+            .map_err(|_| "Image decoding failed")??;
+        let (sent, receipt) = oneshot::channel();
+        permit.send(Frame { jpeg, sent });
+        tokio::time::timeout(Duration::from_secs(3), receipt)
+            .await
+            .map_err(|_| "Frame send timed out")?
+            .map_err(|_| closed)
+    }
+}
+
+// Freefall v1 media header is Python struct >BdI. Completion means socket
+// write only. The protocol has no per-frame acknowledgement.
+async fn write_frame(
+    ws: &mut WebSocketStream<TcpStream>,
+    seq: u32,
+    ts: f64,
+    jpeg: Vec<u8>,
+) -> Result<(), tokio_tungstenite::tungstenite::Error> {
+    let mut packet = Vec::with_capacity(13 + jpeg.len());
+    packet.push(1);
+    packet.extend_from_slice(&ts.to_be_bytes());
+    packet.extend_from_slice(&seq.to_be_bytes());
+    packet.extend_from_slice(&jpeg);
+    ws.send(Message::Binary(packet.into())).await?;
+    let meta = json!({"type":"media.frame.meta","data":{"seq":seq}});
+    ws.send(Message::text(meta.to_string())).await
+}
+
+#[cfg(test)]
+mod frame_tests {
+    use super::*;
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+
+    fn sample(width: u32, height: u32) -> Vec<u8> {
+        let mut bytes = vec![];
+        image::codecs::jpeg::JpegEncoder::new(&mut bytes)
+            .encode(
+                &vec![128; (width * height * 3) as usize],
+                width,
+                height,
+                image::ExtendedColorType::Rgb8,
+            )
+            .unwrap();
+        bytes
+    }
+
+    #[tokio::test]
+    async fn frames_require_a_session_and_bounded_jpeg() {
+        let jpeg = sample(32, 24);
+        let encoded = STANDARD.encode(&jpeg);
+        assert_eq!(decode_frame(&encoded).unwrap(), jpeg);
+        assert!(Engine::default().forward(encoded).await.is_err());
+        assert!(decode_frame("!").is_err());
+        assert!(decode_frame(&STANDARD.encode(b"not an image")).is_err());
+        assert!(decode_frame(&STANDARD.encode(sample(1281, 1))).is_err());
+        assert!(decode_frame(&STANDARD.encode(sample(1, 721))).is_err());
+        assert!(decode_frame(&"A".repeat(2 * 1024 * 1024 + 1)).is_err());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    #[ignore = "requires a trusted Freefall v0.3.0 CLI"]
+    async fn real_freefall_frame_roundtrip() {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let home = tempfile::tempdir().unwrap();
+        let token = random_token();
+        let mut child = command()
+            .unwrap()
+            .args([
+                "serve",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                &port.to_string(),
+                "--provider",
+                "fake",
+                "--decider",
+                "local",
+                "--only-named-hosted",
+            ])
+            .env("HOME", home.path())
+            .env("FREEFALL_OWNER_TOKEN", &token)
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(12), async {
+            let mut ws = connect(port, &token).await.unwrap();
+            for seq in 1..=2 {
+                let jpeg = sample(32 * seq, 24);
+                write_frame(&mut ws, seq, seq as f64, jpeg.clone())
+                    .await
+                    .unwrap();
+                // A control request may be scheduled before the media handler.
+                loop {
+                    let path = home.path().join(format!(".freefall/control-{port}.sock"));
+                    let mut reader =
+                        BufReader::new(tokio::net::UnixStream::connect(path).await.unwrap());
+                    reader
+                        .get_mut()
+                        .write_all(b"{\"op\":\"observe\"}\n")
+                        .await
+                        .unwrap();
+                    let mut line = String::new();
+                    reader.read_line(&mut line).await.unwrap();
+                    let response: Value = serde_json::from_str(&line).unwrap();
+                    let observed = &response["value"];
+                    if observed["seq"] == seq {
+                        assert_eq!(observed["mode"], "dry-run");
+                        assert_eq!(observed["jpeg"], STANDARD.encode(&jpeg));
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        child.kill().await.unwrap();
     }
 }

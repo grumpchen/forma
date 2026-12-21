@@ -38,7 +38,9 @@ export default function FreefallShare({zh,endSession}:{zh:boolean;endSession:()=
       if(!video||stream.getTracks().length!==1||track?.getSettings().displaySurface!=='window'){
         stop('invalid');return;
       }
-      track.addEventListener('ended',()=>stop(),{signal});
+      const ended=()=>stop();
+      track.addEventListener('ended',ended);
+      signal.addEventListener('abort',()=>track.removeEventListener('ended',ended),{once:true});
       if(track.readyState!=='live'){stop();return}
       const failure=()=>stop('error');
       const hidden=()=>{if(document.hidden)stop()};
@@ -83,7 +85,7 @@ export default function FreefallShare({zh,endSession}:{zh:boolean;endSession:()=
   }
 
   if(state==='sharing'||state==='selecting')return createPortal(
-    <aside className="assistant-memory" style={{position:'fixed',zIndex:2147483647,bottom:16,right:16,width:'min(220px,85vw)',background:'#202329',color:'#fff',padding:12,borderRadius:12,pointerEvents:'auto'}}>
+    <aside data-app-panel-occlusion="" className="assistant-memory" style={{position:'fixed',zIndex:2147483647,bottom:16,right:16,width:'min(220px,85vw)',background:'#202329',color:'#fff',padding:12,borderRadius:12,pointerEvents:'auto'}}>
       <button type="button" onClick={()=>stop()}>{zh?'停止共享':'Stop sharing'}</button>
       <small>{state==='sharing'?(zh?'正在向 Freefall 共享窗口':'Sharing window with Freefall'):(zh?'请选择一个窗口':'Choose a window')}</small>
       <video muted playsInline ref={preview} style={{width:'100%',maxHeight:'24vh'}}/>

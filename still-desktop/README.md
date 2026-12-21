@@ -65,7 +65,13 @@ Development: Tauri 2 + React + TypeScript. Run frontend tests serially (`pnpm te
 
 ## Freefall local test session (experimental)
 
-In desktop AI settings choose **Check Freefall connection**, then **Start test session**. The first button checks MCP 2025-06-18 and four tool names over stdio. The second starts a local Freefall brain with its test provider and local decision model. A connected status requires mutual authentication over the loopback WebSocket. This diagnostic uses dry-run mode without screen capture, audio, model requests or desktop actions. Startup times out after ten seconds. Choose **Stop session** to end the test. Leaving the settings panel or switching workspaces also requests shutdown.
+In desktop AI settings choose **Check Freefall connection**, then **Start test session**. The first button checks MCP 2025-06-18 and four tool names over stdio. The second starts a local Freefall brain with its test provider and local decision model. A connected status requires mutual authentication over the loopback WebSocket. The session starts in dry-run mode with capture off. It uses a test provider and never requests audio or desktop actions. Startup times out after ten seconds. Choose **Stop session** to end the test. Leaving the settings panel or switching workspaces also requests shutdown.
+
+### Optional window sharing
+
+After connecting, choose **Share one window** and select a single window in the system picker. The test rejects entire displays, tabs and sources with an unknown type. A floating video preview includes **Stop sharing**. Use a non-sensitive test window. Everything visible inside that window can appear in the images.
+
+The desktop client sends JPEGs up to 1280 × 720 at most once per second to the authenticated local test process. Freefall keeps recent frames in memory. The client does not request model interpretation or store screenshots. Ending an active share also stops the engine to clear its frame history. If the WebView cannot provide a verified window, the test does not fall back to screen capture.
 
 ### Developer setup
 
